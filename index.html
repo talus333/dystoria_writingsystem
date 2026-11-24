@@ -114205,7 +114205,11 @@ body.eink #goalBuilder .gb-done, body.eink #goalBuilder .gb-own button{backgroun
   body.focusnote #finishBtn{display:block}
   body.focusnote #newnote{display:none}
   #newnote:hover{opacity:1;color:var(--gold-soft);border-color:#b9822e}
-  #stash{position:absolute;left:16px;bottom:72px;display:flex;flex-direction:column-reverse;gap:7px;max-width:200px;z-index:35}
+  #stash{position:absolute;left:16px;bottom:72px;display:flex;flex-direction:column-reverse;gap:7px;max-width:200px;z-index:35;max-height:52vh;overflow-y:auto;scrollbar-width:none}
+  #stash::-webkit-scrollbar{display:none}
+  .note .nx2{float:right;margin-left:8px;opacity:0;color:#8f866f;transition:opacity .2s}
+  .note:hover .nx2{opacity:.8}
+  .note .nx2:hover,.note .nx2.arm{color:#e78fa6;opacity:1}
   #stash .cap{font-family:-apple-system,system-ui,sans-serif;font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:#564b38;margin-top:4px;padding-left:2px}
   .note{background:#1b140d;border:1px solid var(--line);border-left:2px solid var(--line);border-radius:8px;padding:6px 10px;font-family:-apple-system,system-ui,sans-serif;font-size:11.5px;color:var(--soft);cursor:pointer;opacity:0;transform:translateX(-12px);transition:opacity .4s,transform .4s cubic-bezier(.2,.8,.2,1),color .25s,border-color .25s,box-shadow .3s;max-width:200px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;box-shadow:0 4px 14px rgba(0,0,0,.35)}
   .note.in{opacity:.74;transform:none}
@@ -114837,7 +114841,7 @@ function applyFocus(){closePop();state='focus';focusEl=ELEMENTS.find(e=>e.id===f
   const members=focusSet.slice(),neighbors=[...near].filter(id=>focusSet.indexOf(id)<0);
   arcFocus(members,neighbors);/* always reorganize the connected set cleanly around the focus */
   back.classList.add('show');crumb.textContent=projTitle+' › '+joinNames(names).replace(/&amp;amp;/g,'+');redraw();setTimeout(redraw,580);pad.focus();}
-function enterElement(e){closePop();focusSet=[e.id];pad.textContent='';applyFocus();}
+function enterElement(e){closePop();reuseJid=null;focusSet=[e.id];pad.textContent='';applyFocus();}
 function toggleFocusElement(e){if(state!=='focus'){enterElement(e);return;}const i=focusSet.indexOf(e.id);if(i>=0){focusSet.splice(i,1);if(!focusSet.length){stepBack();return;}}else focusSet.push(e.id);applyFocus();}
 let projTitle='The Road Not Taken';
 function enterConnectMode(el){closePop();connectMode=true;connectSrc=el;restoreHomes();
@@ -115070,28 +115074,52 @@ function exitFormatOnEnter(){const sel=window.getSelection();if(!sel.rangeCount)
   const nl=document.createTextNode('\n​');if(span.nextSibling)span.parentNode.insertBefore(nl,span.nextSibling);else span.parentNode.appendChild(nl);
   const r=document.createRange();r.setStart(nl,2);r.collapse(true);sel.removeAllRanges();sel.addRange(r);return true;}
 function caretEnd(){const r=document.createRange();r.selectNodeContents(pad);r.collapse(false);const s=window.getSelection();s.removeAllRanges();s.addRange(r);}
+/* ---- persistence: free thoughts are journaled on the story, so nothing kept here evaporates on reload ---- */
+let reuseJid=null;
+function postHost(m){try{if(window.__bridged&amp;&amp;window.parent&amp;&amp;window.parent!==window)window.parent.postMessage(m,'*');}catch(_){}}
+function newJid(){return 'j'+Date.now().toString(36)+Math.floor(Math.random()*1e6).toString(36);}
+function journalPut(n){if(!n.jid)n.jid=reuseJid||newJid();reuseJid=null;n.ts=n.ts||Date.now();
+  postHost({type:'think:journal',op:'put',entry:{id:n.jid,text:n.text,ts:n.ts,els:n.els.map(id=>(ELEMENTS.find(e=>e.id===id)||{}).wk).filter(Boolean)}});}
+function journalDel(n){if(n.jid)postHost({type:'think:journal',op:'del',id:n.jid});}
+function dropNote(n,el){NOTES=NOTES.filter(x=>x!==n);journalDel(n);el.classList.remove('in');setTimeout(()=>{el.remove();if(!NOTES.length){const c=stash.querySelector('.cap');if(c)c.remove();}},320);toastMsg('note deleted');}
+/* a thought written about two or three elements IS the thread between them: it makes (or deepens) the connection,
+   and is stored once as that connection's note rather than copied onto each element */
+function threadThought(a,b,text){let c=CONNS.find(x=>(x.a===a.id&amp;&amp;x.b===b.id)||(x.a===b.id&amp;&amp;x.b===a.id)),made=false;
+  if(!c){c={a:a.id,b:b.id,note:text.length<=40?text:''};CONNS.push(c);made=true;}
+  [[a,b.name],[b,'‹ '+a.name]].forEach(p=>{const e=p[0];if(!e.noteItems)e.noteItems=[];e.noteItems.push({label:p[1],text,rel:true});e.note=(e.note?e.note+'\n\n':'')+text;});
+  if(a.wk&amp;&amp;b.wk)postHost({type:'think:addnote',key:a.wk+'||TRAIT||@rel:'+b.wk,wk:a.wk,label:'',text});
+  else(c.thoughts=c.thoughts||[]).push({from:a.id,text});
+  return made;}
+/* notes still waiting on an element that isn't in the story yet — sent along when it is saved */
+function pendingNotes(e){const items=(e.noteItems&amp;&amp;e.noteItems.length)?e.noteItems:((e.note||'').trim()?[{label:'',text:e.note}]:[]);
+  return items.filter(n=>!n.rel&amp;&amp;String(n.text||'').trim()).map(n=>({label:(n.label||'').trim(),text:String(n.text).trim()}));}
 function finishThought(){const text=pad.textContent.replace(/​/g,'').replace(/\s+$/,'').trim();
   if(!text){clearNascent();stepBack();return;}
-  commitNascent();
-  const targets=focusSet.slice();
-  targets.forEach(id=>{const e=ELEMENTS.find(x=>x.id===id);if(!e)return;if(!e.noteItems)e.noteItems=[];e.noteItems.push({label:'',text});e.note=(e.note?e.note+'\n\n':'')+text;
-    try{if(window.parent&amp;&amp;window.parent!==window)window.parent.postMessage({type:'think:addnote',wk:e.wk||null,label:'',text},'*');}catch(_){}});
+  commitNascent();reuseJid=null;
+  const targets=focusSet.slice();const tEls=targets.map(id=>ELEMENTS.find(x=>x.id===id)).filter(Boolean);
+  let threaded=false,newConn=0;
+  if(tEls.length===2||tEls.length===3){threaded=true;for(let i=0;i<tEls.length;i++)for(let j=i+1;j<tEls.length;j++){if(threadThought(tEls[i],tEls[j],text))newConn++;}refreshRings();}
+  else tEls.forEach(e=>{if(!e.noteItems)e.noteItems=[];e.noteItems.push({label:'',text});e.note=(e.note?e.note+'\n\n':'')+text;
+    if(e.wk)postHost({type:'think:addnote',wk:e.wk,label:'',text});});
   const n={id:'note'+(notei++),text,lc:text.toLowerCase(),els:targets.slice()};NOTES.push(n);renderNote(n);
-  const names=targets.map(id=>(ELEMENTS.find(x=>x.id===id)||{}).name).filter(Boolean);
-  toastMsg('thought kept on '+(names.join(' · ')||'this element')+(window.__bridged?' — saved to your story':''));
+  const names=tEls.map(e=>e.name);
+  /* only claim &quot;saved&quot; when the app really has it: a new element or a new connection waits for Save to story */
+  const waiting=newConn>0||tEls.some(e=>!e.wk);
+  toastMsg((threaded?'thought kept as the thread between ':'thought kept on ')+(names.join(' · ')||'this element')+(window.__bridged?(waiting?' — press Save to story to keep the new '+(tEls.some(e=>!e.wk)?'element':'connection'):' — saved to your story'):''));
   pad.textContent='';stepBack();}
 function tuckNote(){const text=pad.textContent.replace(/​/g,'').replace(/\s+$/,'').trim();if(!text){toastMsg('nothing to tuck yet');return;}
   commitNascent();
   const ids=[],seen=new Set();words(text).forEach(w=>{const e=elByWord(w);if(e&amp;&amp;!seen.has(e.id)){seen.add(e.id);ids.push(e.id);}});
-  const n={id:'note'+(notei++),text,lc:text.toLowerCase(),els:ids};NOTES.push(n);renderNote(n);
+  const n={id:'note'+(notei++),text,lc:text.toLowerCase(),els:ids};NOTES.push(n);renderNote(n);journalPut(n);
   pad.textContent='';clearSel();state=focusEl?'focus':'free';userTyped=false;if(!focusEl)document.body.classList.remove('writing');
   pad.setAttribute('data-ph','…');pad.focus();redraw();
   toastMsg(ids.length?('tucked beside '+ids.map(i=>(ELEMENTS.find(e=>e.id===i)||{}).name).filter(Boolean).join(' · ')):'tucked aside — type its words to find it again');}
 function renderNote(n){if(!stash.querySelector('.cap')){const cap=document.createElement('div');cap.className='cap';cap.textContent='kept notes';stash.insertBefore(cap,stash.firstChild);}
   const el=document.createElement('div');el.className='note';const col=n.els.length?(ELEMENTS.find(e=>e.id===n.els[0])||{}).c:'#6d6450';
-  el.style.borderLeftColor=col;el.innerHTML='<span class=&quot;dot&quot; style=&quot;background:'+col+'&quot;></span>'+(n.text.length>28?n.text.slice(0,26)+'…':n.text);el.title=n.text;
+  el.style.borderLeftColor=col;el.innerHTML='<span class=&quot;dot&quot; style=&quot;background:'+col+'&quot;></span>'+escLite(n.text.length>28?n.text.slice(0,26)+'…':n.text)+'<span class=&quot;nx2&quot; title=&quot;delete this note&quot;>×</span>';el.title=n.text;
+  const nx=el.querySelector('.nx2');nx.onclick=ev=>{ev.stopPropagation();if(!nx.classList.contains('arm')){nx.classList.add('arm');nx.textContent='delete?';setTimeout(()=>{nx.classList.remove('arm');nx.textContent='×';},2600);return;}dropNote(n,el);};
   el.onclick=ev=>{ev.stopPropagation();restoreNote(n,el);};stash.appendChild(el);n._el=el;requestAnimationFrame(()=>el.classList.add('in'));}
-function restoreNote(n,el){NOTES=NOTES.filter(x=>x!==n);el.classList.remove('in');setTimeout(()=>{el.remove();if(!NOTES.length){const c=stash.querySelector('.cap');if(c)c.remove();}},320);
+function restoreNote(n,el){reuseJid=n.jid||null;NOTES=NOTES.filter(x=>x!==n);el.classList.remove('in');setTimeout(()=>{el.remove();if(!NOTES.length){const c=stash.querySelector('.cap');if(c)c.remove();}},320);
   document.body.classList.remove('prose');state='free';focusEl=null;showConnEl=null;ELEMENTS.forEach(e=>nodes[e.id].classList.remove('dimaway','conn','lit','pick'));
   hdr.innerHTML='';crumb.textContent='';back.classList.remove('show');pad.textContent=n.text;userTyped=true;caretEnd();evaluate();pad.focus();toastMsg('back to a kept note');}
 /* end the current free-writing session: keep what was written (nothing is lost), then quietly offer to scan it for elements */
@@ -115099,7 +115127,7 @@ let lastSession=null,scanTimer=null;
 function endSession(kind){const text=pad.textContent.replace(/​/g,'').replace(/\s+$/,'').trim();if(!text){clearNascent();return;}
   commitNascent();
   const ids=[],seen=new Set();words(text).forEach(w=>{const e=elByWord(w);if(e&amp;&amp;!seen.has(e.id)){seen.add(e.id);ids.push(e.id);}});
-  const n={id:'note'+(notei++),text,lc:text.toLowerCase(),els:ids};NOTES.push(n);renderNote(n);
+  const n={id:'note'+(notei++),text,lc:text.toLowerCase(),els:ids};NOTES.push(n);renderNote(n);journalPut(n);
   lastSession={text,kind:kind||'notes'};showScanPill(text);}
 function showScanPill(text){const p=S('scanPill');if(!p)return;if(!window.__bridged){return;}/* scanning needs the real story */
   const words0=text.trim().split(/\s+/).filter(Boolean).length;p.querySelector('.sp-txt').textContent='note kept · '+words0+' word'+(words0===1?'':'s');
@@ -115280,20 +115308,26 @@ function loadProject(data){try{
   const hud=S('hud');if(hud)hud.innerHTML='<b>'+(data.title||'your story')+'</b> — click an element to think about it · write freely · shift-click to tie elements · <kbd>esc</kbd> back';
   const tl=document.querySelector('.tagline');if(tl)tl.style.display='none';
   window.__bridged=true;loadedIds=new Set(ELEMENTS.map(e=>e.id));loadedPairs=new Set(CONNS.map(c=>pairKey(c.a,c.b)));
+  try{const byWk={};ELEMENTS.forEach(e=>{if(e.wk)byWk[e.wk]=e.id;});
+    (data.journal||[]).forEach(j=>{const text=String((j&amp;&amp;j.text)||'').trim();if(!text||!j.id)return;
+      const n={id:'note'+(notei++),jid:String(j.id),ts:j.ts||0,text,lc:text.toLowerCase(),els:(j.els||[]).map(k=>byWk[k]).filter(Boolean)};NOTES.push(n);renderNote(n);});}catch(_){}
   toastMsg((data.title?data.title+' — ':'')+N+' element'+(N===1?'':'s')+' loaded. Click one to begin.');
 }catch(e){}}
 let loadedIds=new Set(),loadedPairs=new Set();
 function pairKey(a,b){return a<b?a+'|'+b:b+'|'+a;}
 function sendGraph(){try{
-  const els=ELEMENTS.map(e=>({id:e.id,name:e.name,cat:e.cat,isNew:!loadedIds.has(e.id),wk:e.wk||null}));
-  const cns=CONNS.map(c=>({a:c.a,b:c.b,note:c.note||'',isNew:!loadedPairs.has(pairKey(c.a,c.b))}));
+  const els=ELEMENTS.map(e=>{const isNew=!loadedIds.has(e.id);const o={id:e.id,name:e.name,cat:e.cat,isNew,wk:e.wk||null};
+    if(isNew){o.notes=pendingNotes(e);if(e.level)o.level=e.level;if(e.members&amp;&amp;e.members.length)o.members=e.members.slice();}return o;});
+  const cns=CONNS.map(c=>({a:c.a,b:c.b,note:c.note||'',isNew:!loadedPairs.has(pairKey(c.a,c.b)),thoughts:(c.thoughts&amp;&amp;c.thoughts.length)?c.thoughts.slice():null}));
   window.parent.postMessage({type:'think:graph',payload:{elements:els,connections:cns}},'*');
 }catch(e){}}
 if(window.parent&amp;&amp;window.parent!==window){
   window.addEventListener('message',function(ev){const d=ev.data;if(!d)return;
     if(d.type==='think:data')loadProject(d.payload);
     else if(d.type==='think:collect-save')sendGraph();
-    else if(d.type==='think:saved'){ELEMENTS.forEach(e=>loadedIds.add(e.id));CONNS.forEach(c=>loadedPairs.add(pairKey(c.a,c.b)));toastMsg('saved to your story — '+(d.added||0)+' new element'+((d.added===1)?'':'s')+', '+(d.linked||0)+' connection'+((d.linked===1)?'':'s'));}
+    else if(d.type==='think:saved'){const K=d.keys||{};ELEMENTS.forEach(e=>{if(!e.wk&amp;&amp;K[e.id])e.wk=K[e.id];});
+      const hasWk=id=>!!(ELEMENTS.find(e=>e.id===id)||{}).wk;CONNS.forEach(c=>{if(c.thoughts&amp;&amp;hasWk(c.a)&amp;&amp;hasWk(c.b))delete c.thoughts;});
+      ELEMENTS.forEach(e=>loadedIds.add(e.id));CONNS.forEach(c=>loadedPairs.add(pairKey(c.a,c.b)));toastMsg('saved to your story — '+(d.added||0)+' new element'+((d.added===1)?'':'s')+', '+(d.linked||0)+' connection'+((d.linked===1)?'':'s'));}
     else if(d.type==='think:aifill-done'){showAiUndo(d.count||0);}
     else if(d.type==='think:refracted'){if(d.error)rfxError(d.reqId,d.error);else renderRfx(d.reqId,d.text,d.result);}
     else if(d.type==='think:merge'){mergeProject(d.payload);}
@@ -115310,6 +115344,7 @@ function mergeProject(data){try{if(!data||!data.elements)return;const have=new S
   if(typeof refreshRings==='function')refreshRings();
   addedEls.forEach(el=>{const n=nodes[el.id];if(n){n.style.transform='translate(-50%,-50%) scale(.2)';n.style.opacity='0';requestAnimationFrame(()=>{n.classList.add('lit');n.style.transform='';n.style.opacity='';setTimeout(()=>n.classList.remove('lit'),1800);});}});
   renderLevel();toastMsg(added+' new element'+(added===1?'':'s')+' added from your writing');}catch(e){}}
+  let _dirtyN=-1;setInterval(()=>{if(!window.__bridged)return;const n=ELEMENTS.filter(e=>!loadedIds.has(e.id)).length+CONNS.filter(c=>!loadedPairs.has(pairKey(c.a,c.b))).length;if(n!==_dirtyN){_dirtyN=n;postHost({type:'think:dirty',n});}},1000);
   try{window.parent.postMessage({type:'think:ready'},'*');}catch(e){}
 }
 </script></body></html>
