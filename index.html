@@ -114207,7 +114207,8 @@ body.eink #goalBuilder .gb-done, body.eink #goalBuilder .gb-own button{backgroun
   #newnote:hover{opacity:1;color:var(--gold-soft);border-color:#b9822e}
   #stash{position:absolute;left:16px;bottom:72px;display:flex;flex-direction:column-reverse;gap:7px;max-width:200px;z-index:35;max-height:52vh;overflow-y:auto;scrollbar-width:none}
   #stash::-webkit-scrollbar{display:none}
-  .note .nx2{float:right;margin-left:8px;opacity:0;color:#8f866f;transition:opacity .2s}
+  .note{position:relative;padding-right:24px}
+  .note .nx2{position:absolute;right:6px;top:5px;padding:0 3px;border-radius:4px;background:#1b140d;opacity:0;color:#8f866f;transition:opacity .2s}
   .note:hover .nx2{opacity:.8}
   .note .nx2:hover,.note .nx2.arm{color:#e78fa6;opacity:1}
   #stash .cap{font-family:-apple-system,system-ui,sans-serif;font-size:9.5px;letter-spacing:.14em;text-transform:uppercase;color:#564b38;margin-top:4px;padding-left:2px}
@@ -115105,7 +115106,7 @@ function finishThought(){const text=pad.textContent.replace(/​/g,'').replace(/
   const names=tEls.map(e=>e.name);
   /* only claim &quot;saved&quot; when the app really has it: a new element or a new connection waits for Save to story */
   const waiting=newConn>0||tEls.some(e=>!e.wk);
-  toastMsg((threaded?'thought kept as the thread between ':'thought kept on ')+(names.join(' · ')||'this element')+(window.__bridged?(waiting?' — press Save to story to keep the new '+(tEls.some(e=>!e.wk)?'element':'connection'):' — saved to your story'):''));
+  toastMsg((threaded?'thought kept as the thread between ':'thought kept on ')+(names.join(' · ')||'this element')+(window.__bridged?(waiting?(_autoOff?' — press Save to story to keep it':' — saving to your story'):' — saved to your story'):''));
   pad.textContent='';stepBack();}
 function tuckNote(){const text=pad.textContent.replace(/​/g,'').replace(/\s+$/,'').trim();if(!text){toastMsg('nothing to tuck yet');return;}
   commitNascent();
@@ -115314,8 +115315,12 @@ function loadProject(data){try{
   toastMsg((data.title?data.title+' — ':'')+N+' element'+(N===1?'':'s')+' loaded. Click one to begin.');
 }catch(e){}}
 let loadedIds=new Set(),loadedPairs=new Set();
+/* auto-save: new elements &amp; connections go to the story on their own a moment after you stop making them */
+let _dirtyN=-1,_dirtyAt=0,_saving=0,_autoOff=false,_autoSent=false;
 function pairKey(a,b){return a<b?a+'|'+b:b+'|'+a;}
-function sendGraph(){try{
+function sendGraph(auto){try{
+  if(_saving&amp;&amp;Date.now()-_saving<6000)return;/* one save at a time — a second send before the reply would add everything twice */
+  _saving=Date.now();_autoSent=!!auto;
   const els=ELEMENTS.map(e=>{const isNew=!loadedIds.has(e.id);const o={id:e.id,name:e.name,cat:e.cat,isNew,wk:e.wk||null};
     if(isNew){o.notes=pendingNotes(e);if(e.level)o.level=e.level;if(e.members&amp;&amp;e.members.length)o.members=e.members.slice();}return o;});
   const cns=CONNS.map(c=>({a:c.a,b:c.b,note:c.note||'',isNew:!loadedPairs.has(pairKey(c.a,c.b)),thoughts:(c.thoughts&amp;&amp;c.thoughts.length)?c.thoughts.slice():null}));
@@ -115324,10 +115329,10 @@ function sendGraph(){try{
 if(window.parent&amp;&amp;window.parent!==window){
   window.addEventListener('message',function(ev){const d=ev.data;if(!d)return;
     if(d.type==='think:data')loadProject(d.payload);
-    else if(d.type==='think:collect-save')sendGraph();
-    else if(d.type==='think:saved'){const K=d.keys||{};ELEMENTS.forEach(e=>{if(!e.wk&amp;&amp;K[e.id])e.wk=K[e.id];});
+    else if(d.type==='think:collect-save'){_autoOff=false;sendGraph(false);}
+    else if(d.type==='think:saved'){const K=d.keys||{},wasAuto=_autoSent;_saving=0;_autoSent=false;ELEMENTS.forEach(e=>{if(!e.wk&amp;&amp;K[e.id])e.wk=K[e.id];});
       const hasWk=id=>!!(ELEMENTS.find(e=>e.id===id)||{}).wk;CONNS.forEach(c=>{if(c.thoughts&amp;&amp;hasWk(c.a)&amp;&amp;hasWk(c.b))delete c.thoughts;});
-      ELEMENTS.forEach(e=>loadedIds.add(e.id));CONNS.forEach(c=>loadedPairs.add(pairKey(c.a,c.b)));toastMsg('saved to your story — '+(d.added||0)+' new element'+((d.added===1)?'':'s')+', '+(d.linked||0)+' connection'+((d.linked===1)?'':'s'));}
+      ELEMENTS.forEach(e=>loadedIds.add(e.id));CONNS.forEach(c=>loadedPairs.add(pairKey(c.a,c.b)));if(!wasAuto)toastMsg('saved to your story — '+(d.added||0)+' new element'+((d.added===1)?'':'s')+', '+(d.linked||0)+' connection'+((d.linked===1)?'':'s'));}
     else if(d.type==='think:aifill-done'){showAiUndo(d.count||0);}
     else if(d.type==='think:refracted'){if(d.error)rfxError(d.reqId,d.error);else renderRfx(d.reqId,d.text,d.result);}
     else if(d.type==='think:merge'){mergeProject(d.payload);}
@@ -115344,13 +115349,16 @@ function mergeProject(data){try{if(!data||!data.elements)return;const have=new S
   if(typeof refreshRings==='function')refreshRings();
   addedEls.forEach(el=>{const n=nodes[el.id];if(n){n.style.transform='translate(-50%,-50%) scale(.2)';n.style.opacity='0';requestAnimationFrame(()=>{n.classList.add('lit');n.style.transform='';n.style.opacity='';setTimeout(()=>n.classList.remove('lit'),1800);});}});
   renderLevel();toastMsg(added+' new element'+(added===1?'':'s')+' added from your writing');}catch(e){}}
-  let _dirtyN=-1;setInterval(()=>{if(!window.__bridged)return;const n=ELEMENTS.filter(e=>!loadedIds.has(e.id)).length+CONNS.filter(c=>!loadedPairs.has(pairKey(c.a,c.b))).length;if(n!==_dirtyN){_dirtyN=n;postHost({type:'think:dirty',n});}},1000);
+  setInterval(()=>{if(!window.__bridged)return;const n=ELEMENTS.filter(e=>!loadedIds.has(e.id)).length+CONNS.filter(c=>!loadedPairs.has(pairKey(c.a,c.b))).length;
+    if(n!==_dirtyN){_dirtyN=n;_dirtyAt=Date.now();postHost({type:'think:dirty',n});}
+    if(_saving&amp;&amp;Date.now()-_saving>6000){_saving=0;_autoOff=true;}/* the app never answered — stop trying on our own; the Save button still works */
+    else if(n>0&amp;&amp;!_saving&amp;&amp;!_autoOff&amp;&amp;!connectMode&amp;&amp;Date.now()-_dirtyAt>1800)sendGraph(true);},600);
   try{window.parent.postMessage({type:'think:ready'},'*');}catch(e){}
 }
 </script></body></html>
 "></iframe>
   <div id="olCtl">
-    <button id="olSave" type="button" title="Add the new elements & connections you made here into your story (additive — nothing is removed)" style="display:none">⤓ Save to story</button>
+    <button id="olSave" type="button" title="New elements & connections you make here save into your story on their own after a moment — click to save now (additive — nothing is removed)" style="display:none">⤓ Save to story</button>
     <button id="olExit" type="button" title="Return to Dystoria">Exit ✕</button>
   </div>
 </div>
@@ -115364,6 +115372,8 @@ function mergeProject(data){try{if(!data||!data.elements)return;const have=new S
 #organicLab #olExit:hover{color:#f6edda;border-color:#b9822e}
 #organicLab #olSave{border-color:#3a5a3a;color:#9fd6b0}
 #organicLab #olSave:hover{border-color:#7fd6a6;color:#d6f0e0}
+#organicLab #olSave.dirty{border-color:#7fd6a6;color:#d6f0e0}
+#organicLab #olCtl:has(#olSave.dirty){opacity:1}
 body.ol-open{overflow:hidden}
 </style>
 <script id="organicLabJS">
@@ -115393,7 +115403,7 @@ body.ol-open{overflow:hidden}
     if(!prompts.length) return {elements:[],connections:[],_diag:shape(st)};
     function keyOf(w){ try{ if(typeof wordKey==="function") return wordKey(w); }catch(e){} return (w&&((w.set||0)+"|"+w.cat+"|"+w.word))||""; }
     var SEP="||TRAIT||";
-    var tlabel=function(trait){ if(!trait) return ""; var m=trait.match(/^@([a-z]+):?([\s\S]*)$/i); if(!m) return trait; var type=m[1],rest=(m[2]||"").replace(/^\d+\|/,""); var segs=rest.split("|"); var word=((segs.length>=3?segs.slice(2).join("|"):(segs[segs.length-1]||rest))||"").trim(); if(!word||/^\d+$/.test(word)){ return type.charAt(0).toUpperCase()+type.slice(1)+(word?(" "+word):""); } return word; };
+    var tlabel=function(trait){ if(!trait) return ""; var m=trait.match(/^@([a-z]+):?([\s\S]*)$/i); if(!m){ var km=String(trait).match(/^\d+\|[^|]*\|([^|]+)/); return km?km[1]:trait; }   /* a bare story key (the other end of a connection note) reads as its name */ var type=m[1],rest=(m[2]||"").replace(/^\d+\|/,""); var segs=rest.split("|"); var word=((segs.length>=3?segs.slice(2).join("|"):(segs[segs.length-1]||rest))||"").trim(); if(!word||/^\d+$/.test(word)){ return type.charAt(0).toUpperCase()+type.slice(1)+(word?(" "+word):""); } return word; };
     function gatherNotes(w){ var noteItems=[]; try{ if(typeof wordKey==="function"&&st.session&&st.session.npNotes){ var W=wordKey(w); var store=st.session.npNotes; var endsSeg=function(s){ return s===W||s.slice(-(W.length+1))===(":"+W)||s.slice(-(W.length+1))===("|"+W); }; Object.keys(store).forEach(function(K){ var six=K.indexOf(SEP),base=six<0?K:K.slice(0,six),trait=six<0?"":K.slice(six+SEP.length); var isBase=(base===W)||endsSeg(base), isTarget=trait&&endsSeg(trait); if(!isBase&&!isTarget) return; var h=store[K]; if(!h) return; var dv=document.createElement("div"); dv.innerHTML=h; var t=(dv.textContent||"").replace(/ /g," ").trim(); if(!t) return; var label=isBase?tlabel(trait):("‹ "+(tlabel(base)||"")); var sig=label+"\u0001"+t; if(noteItems.some(function(n){return (n.label+"\u0001"+n.text)===sig;})) return; noteItems.push({label:label,text:t}); }); } }catch(e){} return noteItems; }
     var byKey={}, els=[];
     prompts.forEach(function(P){ (P.words||[]).forEach(function(w){ if(!w) return; if(w.role==="constraint"||w.role==="rel") return; var isLayer=(w.role==="frame")||(w.scope==="story"); var nm=""; try{ if(window.__dystPlan&&typeof __dystPlan.displayName==="function") nm=String(__dystPlan.displayName(w)||"").trim(); }catch(e){} if(!nm) nm=(w.word||w.label||""); if(!nm) return; var k=keyOf(w); if(byKey[k]) return;
@@ -115406,10 +115416,15 @@ body.ol-open{overflow:hidden}
     /* Goals — the highest layer: one bubble each, note from npNotes['goal:'+id] */
     try{ var gitems=(st.session&&st.session.goal&&Array.isArray(st.session.goal.items))?st.session.goal.items:[];
       gitems.forEach(function(it){ if(!it||!String(it.word||"").trim()) return; var gk="goal:"+it.id; var note=""; try{ var h=(st.session.npNotes&&st.session.npNotes[gk])||""; if(h){ var dv=document.createElement("div"); dv.innerHTML=h; note=(dv.textContent||"").replace(/ /g," ").trim(); } }catch(e){} var ni=note?[{label:"",text:note}]:[]; var gcolor="#7fd6b0"; try{ if(typeof catColor==="function"&&it.cat) gcolor=catColor(it.cat)||gcolor; }catch(e){} var rec={id:"w"+els.length,name:String(it.word),cat:"goal",color:gcolor,keys:[String(it.word).toLowerCase()],subs:[],note:note,noteItems:ni,wk:gk,level:2,kind:"goal"}; els.push(rec); }); }catch(e){}
+    /* Layers made in Think (/group · /theme · /thread · /goal): restore which bubble holds which, by story key */
+    try{ var TL=(st.session&&Array.isArray(st.session.thinkLayers))?st.session.thinkLayers:[]; if(TL.length){ var recByWk={}; els.forEach(function(r){ if(r.wk) recByWk[r.wk]=r; });
+      TL.forEach(function(l){ var r=l&&recByWk[l.wk]; if(!r) return; var mem=(l.members||[]).map(function(k){ return recByWk[k]&&recByWk[k].id; }).filter(Boolean); if(mem.length) r.members=mem;
+        if(r.kind!=="goal"){ r.level=Math.max(1,l.level||1); r.kind="layer"; if(l.kind) r.cat=String(l.kind); } }); } }catch(e){}
+    var journal=[]; try{ journal=(st.session&&Array.isArray(st.session.thinkJournal))?st.session.thinkJournal:[]; }catch(e){}
     var conns=[], seenC={};
     prompts.forEach(function(P){ var ws=P.words||[]; (P.links||[]).forEach(function(l){ if(!l) return; var wa=ws[l.a],wb=ws[l.b]; if(!wa||!wb) return; var ea=byKey[keyOf(wa)], eb=byKey[keyOf(wb)]; if(!ea||!eb||ea.id===eb.id) return; var ck=ea.id<eb.id?(ea.id+"|"+eb.id):(eb.id+"|"+ea.id); if(seenC[ck]) return; seenC[ck]=1; var note=""; try{ var t=(l.fwd&&l.fwd.type)||(l.rev&&l.rev.type)||""; note=t?String(t):""; }catch(e){} conns.push({a:ea.id,b:eb.id,note:note}); }); });
     var title=""; try{ title=(st.session&&(st.session.title||st.session.name))||""; }catch(e){}
-    return {elements:els,connections:conns,title:title||"Your story",_diag:"words:"+els.length+" ("+prompts.length+" sections)"};
+    return {elements:els,connections:conns,journal:journal,title:title||"Your story",_diag:"words:"+els.length+" ("+prompts.length+" sections)"};
   }catch(e){ return {elements:[],connections:[],_diag:"err:"+((e&&e.message)||"?")}; } }
   function status(d){ var lk=document.getElementById("olLink"), sv=document.getElementById("olSave"); var had=d&&d.elements&&d.elements.length>0; lastHad=had;
     if(lk){ lk.textContent = had ? ("· linked: "+d.title+" ("+d.elements.length+")") : ("· example — "+(d._diag||"no story")); lk.classList.toggle("live",had); }
@@ -115424,11 +115439,31 @@ body.ol-open{overflow:hidden}
     var st=getState(), P=window.__dystPlan; if(!st||!st.prompt||!g){ return; }
     if(!st.prompt.links) st.prompt.links=[];
     var words=st.prompt.words, byWk={}, idmap={}; try{ words.forEach(function(w,i){ byWk[wordKey(w)]=i; }); }catch(e){} (g.elements||[]).forEach(function(e){ if(!e.isNew&&e.wk!=null&&byWk[e.wk]!=null) idmap[e.id]=byWk[e.wk]; });
-    var added=0, linked=0, addedWords=[];
+    var added=0, linked=0, addedWords=[], keys={}, wkById={};
+    (g.elements||[]).forEach(function(e){ if(!e.isNew&&e.wk) wkById[e.id]=e.wk; });
+    var escN=function(s){return String(s).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");};
+    var appendNote=function(key,text){ try{ text=String(text||"").trim(); if(!key||!text||typeof npSetNotes!=="function") return; var cur=(typeof npGetNotes==="function")?(npGetNotes(key)||""):""; npSetNotes(key,cur+"<p>"+escN(text).replace(/\n+/g,"</p><p>")+"</p>"); }catch(_){} };
+    var keepNotes=function(wk,notes){ (notes||[]).forEach(function(n){ if(!n) return; var label=String(n.label||"").trim(); appendNote(label?(wk+"||TRAIT||@think:"+label):wk, n.text); }); };
     (g.elements||[]).forEach(function(e){ if(!e.isNew) return; var idx=-1;
+      /* a /goal made in Think is a real story goal, not a concept word */
+      if(String(e.cat||"").toLowerCase()==="goal"){ try{ var gname=String(e.name||"").trim(); if(!gname) return; if(!st.session&&typeof ensureSession==="function") ensureSession(); if(!st.session) return;
+          if(!st.session.goal||!Array.isArray(st.session.goal.items)) st.session.goal={items:[]};
+          var have=st.session.goal.items.filter(function(it){ return it&&String(it.word||"").toLowerCase()===gname.toLowerCase(); })[0];
+          var gid=have?have.id:((typeof newGoalId==="function")?newGoalId():("g"+Date.now().toString(36)+Math.random().toString(36).slice(2,6)));
+          if(!have){ st.session.goal.items.push({id:gid,word:gname,cat:null,sub:""}); try{ if(typeof refreshGoalTokens==="function") refreshGoalTokens(); }catch(_){} added++; }
+          keys[e.id]="goal:"+gid; wkById[e.id]=keys[e.id]; keepNotes(keys[e.id],e.notes); }catch(_){} return; }
       try{ if(P&&typeof P.addLibraryElement==="function"){ var made=P.addLibraryElement(catMap(e.cat), String(e.name||"Element"), "", null); if(made) idx=st.prompt.words.length-1; } }catch(_){}
       if(idx<0){ try{ st.prompt.words.push({word:String(e.name||"Element"),cat:catMap(e.cat),sub:"",set:0,role:"word"}); idx=st.prompt.words.length-1; }catch(_){} }
-      if(idx>=0){ idmap[e.id]=idx; added++; addedWords.push({idx:idx,name:String(e.name||"Element")}); } });
+      if(idx>=0){ idmap[e.id]=idx; added++; addedWords.push({idx:idx,name:String(e.name||"Element")});
+        try{ var nwk=wordKey(st.prompt.words[idx]); keys[e.id]=nwk; wkById[e.id]=nwk; keepNotes(nwk,e.notes); }catch(_){} } });
+    /* which bubble holds which — Think's own side table, so groups/themes/threads/goals come back as layers */
+    try{ (g.elements||[]).forEach(function(e){ if(!e.isNew||!e.members||!e.members.length||!keys[e.id]) return; if(!st.session&&typeof ensureSession==="function") ensureSession(); if(!st.session) return;
+        var mem=e.members.map(function(id){ return wkById[id]; }).filter(Boolean); if(!mem.length) return;
+        st.session.thinkLayers=(Array.isArray(st.session.thinkLayers)?st.session.thinkLayers:[]).filter(function(l){ return l&&l.wk!==keys[e.id]; });
+        st.session.thinkLayers.push({wk:keys[e.id],level:e.level||1,kind:String(e.cat||"group"),members:mem}); }); }catch(_){}
+    /* thoughts written about a pair before both were in the story: now kept as that connection's note */
+    try{ (g.connections||[]).forEach(function(c){ (c.thoughts||[]).forEach(function(t){ if(!t) return; var from=wkById[t.from], to=wkById[t.from===c.a?c.b:c.a];
+        if(!from||!to||from.indexOf("goal:")===0||to.indexOf("goal:")===0) return; appendNote(from+"||TRAIT||@rel:"+to, t.text); }); }); }catch(_){}
     (g.connections||[]).forEach(function(c){ if(!c.isNew) return; var ai=idmap[c.a], bi=idmap[c.b]; if(ai==null||bi==null||ai===bi) return;
       var lo=Math.min(ai,bi), hi=Math.max(ai,bi), links=st.prompt.links;
       if(links.some(function(l){return l.a===lo&&l.b===hi;})) return;
@@ -115437,7 +115472,7 @@ body.ol-open{overflow:hidden}
     try{ if(typeof renderConstellation==="function") renderConstellation(); }catch(_){}
     try{ if(typeof renderTimeline==="function") renderTimeline(); }catch(_){}
     try{ if(typeof scheduleAutosave==="function") scheduleAutosave(); }catch(_){}
-    var f=document.getElementById("olFrame"); if(f&&f.contentWindow) f.contentWindow.postMessage({type:"think:saved",added:added,linked:linked},"*");
+    var f=document.getElementById("olFrame"); if(f&&f.contentWindow) f.contentWindow.postMessage({type:"think:saved",added:added,linked:linked,keys:keys},"*");
     try{ maybeAifill(addedWords); }catch(_){}
   }catch(e){} }
   var pendingAifill=null, lastAifillUndo=null;
@@ -115560,8 +115595,21 @@ body.ol-open{overflow:hidden}
   function proseWireEditor(){ var ed=document.getElementById("editor"); if(!ed||ed._thinkWired) return; ed._thinkWired=true;
     ed.addEventListener("input",function(){ if(_proseEcho) return; clearTimeout(_proseAppT); _proseAppT=setTimeout(proseSendToThink,500); }); }
   function prosePull(){ try{ proseWireEditor(); var f=document.getElementById("olFrame"); if(f&&f.contentWindow) f.contentWindow.postMessage({type:"think:prose-data",blocks:proseBlocks()},"*"); }catch(e){} }
+  /* Free thoughts kept in Think live on the story (session.thinkJournal), keyed by id so a re-kept note replaces itself */
+  function journal(d){ try{ var st=getState(); if(!st||!d) return; if(!st.session&&typeof ensureSession==="function") ensureSession(); if(!st.session) return;
+      var J=Array.isArray(st.session.thinkJournal)?st.session.thinkJournal:[];
+      if(d.op==="del"){ J=J.filter(function(x){ return x&&x.id!==d.id; }); }
+      else { var en=d.entry||{}, text=String(en.text||"").trim(); if(!en.id||!text) return;
+        var rec={id:String(en.id),text:text.slice(0,20000),els:(Array.isArray(en.els)?en.els:[]).filter(Boolean).slice(0,40).map(String),ts:+en.ts||Date.now()};
+        var at=-1; J.forEach(function(x,i){ if(x&&x.id===rec.id) at=i; }); if(at>=0) J[at]=rec; else J.push(rec); }
+      st.session.thinkJournal=J; try{ if(typeof scheduleAutosave==="function") scheduleAutosave(); }catch(e){} }catch(e){} }
+  function dirty(d){ try{ var sv=document.getElementById("olSave"); if(!sv) return; var n=+(d&&d.n)||0, was=sv._n||0; sv._n=n; clearTimeout(sv._t); sv.classList.toggle("dirty",n>0);
+      if(n){ sv.textContent="⤓ Save to story · "+n+" new"; } else if(was){ sv.textContent="✓ Saved to story"; sv._t=setTimeout(function(){ if(!sv._n) sv.textContent="⤓ Save to story"; },2600); } else { sv.textContent="⤓ Save to story"; } }catch(e){} }
   window.addEventListener("message",function(e){ if(!e||!e.data) return;
+    var fr=document.getElementById("olFrame"); if(!fr||e.source!==fr.contentWindow) return;   /* only the Think canvas itself may drive these */
     if(e.data.type==="think:ready") pushSoon();
+    else if(e.data.type==="think:journal") journal(e.data);
+    else if(e.data.type==="think:dirty") dirty(e.data);
     else if(e.data.type==="think:explore") thinkExplore(e.data);
     else if(e.data.type==="think:prose-pull") prosePull();
     else if(e.data.type==="think:prose-edit") proseApply(e.data.blocks);
